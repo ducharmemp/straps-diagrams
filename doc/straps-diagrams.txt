@@ -1,0 +1,89 @@
+*straps-diagrams.txt* Flow and sequence diagrams for Straps agents
+
+*straps-diagrams* *straps-diagrams-setup*
+After installing Straps and this plugin on runtimepath: >lua
+  require("straps").setup()
+  require("straps_diagrams").setup({ split = "vertical" })
+<
+The Lua module keeps its underscore name. setup(opts) returns the module.
+Unknown keys, wrong types, out-of-bound integers and a split other than
+vertical or horizontal raise errors before the configuration changes.
+Options and bounds:
+  max_nodes 1..200 (60)          max_edges 0..400 (150)
+  max_dummies 0..2000 (600)      max_cells 1000..2000000 (200000)
+  max_participants 1..40 (12)    max_messages 1..400 (100)
+  label_width 8..60 (24)         label_lines 1..6 (3)
+  max_route_steps 10000..3000000 (1000000)
+  highlight (true)  prompt_layer (true)  split vertical|horizontal (vertical)
+Call setup after Straps setup so the prompt section registers after the core
+layers. status().prompt_layer reports the layer state.
+
+*straps-diagrams-tool* *tool.show_diagram*
+kind is "flow" or "sequence". A flow takes flow = {nodes, edges}: nodes are
+{id, label?, ref?}, edges are {from, to, label?, ref?}. A sequence takes
+sequence = {participants, messages}: participants are {id, label?, ref?},
+messages are {from, to, text, ref?, reply?}. title (one line, at most 200
+cells) goes in the winbar. A ref is {path, line}. The tool does not read the
+file when drawing: a ref to a missing file or a line past the end draws.
+Invalid input returns "show_diagram: <reason>" and opens nothing.
+
+Flow diagrams lay out top-down. An edge that closes a cycle draws upward;
+a self-loop draws as a row inside its node's box. Layers with many edges
+between them can exceed max_route_steps and are refused. max_dummies counts
+dummy nodes and one label node per labelled edge.
+
+Layout and routing run on the main thread and Neovim does not respond
+until the call returns. A refused 10-by-10 complete bipartite flow took
+2.1 s at the default max_route_steps and 6.1 s at 3000000 (measured under
+nvim -l on one machine).
+
+The ordinary Straps gate treats show_diagram as read. Straps contextual
+mode denies it before it draws. Straps refuses to construct a
+contextual session while the diagrams prompt layer is registered; call
+setup({ prompt_layer = false }) to remove it.
+
+*straps-diagrams-refs*
+The tool stores a ref path absolute: ~ and a leading ~/ expand to the home
+directory, a relative path joins Neovim's working directory, . and ..
+collapse, and $VAR stays literal. A path that starts with ~ followed by a
+character other than / is refused. show_diagram opens no file, so a call tells
+the agent nothing about the filesystem.
+
+The file is opened when the user presses gf, <CR>, ]e or [e. Then, in order: .
+and .. collapse lexically and a path that does not then resolve through
+symlinks is refused as "no such file"; a loaded buffer is shown as it is;
+otherwise the target must be a readable regular file of at most 4 MiB and not
+one read through an autocommand (gzip, zip and tar plugins); the file loads
+and the line clamps to its length. Refusals and a failed load name the stored
+path. A FIFO swapped in between those checks and the load blocks Neovim. The
+plugin refuses no path for its location: a ref to a Straps key file, or any
+other file that passes these checks, opens. The jump returns nothing to the
+agent, but afterwards the Straps context tool lists the preview window's file
+path, and diagnostics called without a path returns the buffer's name and
+diagnostic messages when it has diagnostics. The Straps read_file tool reads
+key files without any jump. capability "read" is allowed without a prompt
+outside contextual mode.
+
+*straps-diagrams-keys*
+gf, <CR>   Open the ref at the cursor in a preview window.
+]e, [e     Move to the next or previous element with a ref and open it.
+g?         Show the key reference.
+Focus stays in the diagram. The preview window is a window in the current tab
+that already shows the file, else the window that last showed a ref in this
+tab, else a new split below an editable window, else a new split below the
+diagram. Floating windows, session windows, special buffers, w:straps_view
+windows, winfixbuf windows and windows with a modified buffer that cannot be
+hidden are never used. Up to 20 diagram buffers stay listed; use :ls and
+:buffer {number} to revisit them. At the limit a new diagram evicts the oldest
+one not shown in any window, else the one shown only in the window it reuses;
+when neither exists, it is refused with "diagram history is full".
+
+*straps-diagrams-highlights*
+StrapsDiagramBox (Function), StrapsDiagramEdge (Comment), StrapsDiagramArrow
+(Special) and StrapsDiagramRef (Underlined) are defined with default = true.
+
+*straps-diagrams-health*
+:checkhealth straps_diagrams reports registration and warns when
+ambiwidth=double or setcellwidths() widens a diagram glyph.
+
+ vim:tw=78:ts=8:ft=help:norl:
