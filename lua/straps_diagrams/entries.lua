@@ -2,8 +2,10 @@ local M = {}
 
 local TOOL_DOC = "Draw a flow diagram (directed graph, laid out top-down) or a sequence diagram (participants and messages)"
   .. " as text in a scratch split beside the transcript. Every node, edge, participant and message may carry"
-  .. " ref = {path, line}; the tool does not read the file when drawing. The user steps through the refs with ]e/[e and"
-  .. " opens them with gf, so give the line where the named code starts. Invalid input returns"
+  .. " ref = {path, line}; the tool does not read a ref's file when drawing. The user steps through the refs with ]e/[e and"
+  .. " opens them with gf, so give the line where the named code starts. For a call chain, pass"
+  .. " source.lsp_calls instead of flow: the language server supplies the nodes, edges and refs. For a graph a"
+  .. " command produced, save it as CSV or JSON and pass it as source. Invalid input returns"
   .. " 'show_diagram: <reason>'. See skill.diagramming before the first call."
 
 local function ref_schema()
@@ -43,11 +45,43 @@ function M.tool_schema()
         type = "object",
         additionalProperties = false,
         required = { "nodes" },
-        description = "Required when kind is flow; refused when kind is sequence.",
+        description = "Required when kind is flow and source is absent; refused when kind is sequence.",
         properties = {
           nodes = { type = "array", minItems = 1, items = element({ id = str("Unique node id."), label = str("Box text; defaults to id.") }, { "id" }) },
           edges = { type = "array", items = element({ from = str("Source node id."), to = str("Target node id."),
             label = str("Edge label.") }, { "from", "to" }) },
+        },
+      },
+      source = {
+        type = "object",
+        additionalProperties = false,
+        description = "Flow only, in place of flow. Either lsp_calls alone, or a CSV/JSON edge list: format, exactly one"
+          .. " of path or bufnr, optional start_line/end_line on a loaded buffer, and the from, to and optional label"
+          .. " column names. Nodes are the distinct from/to values. show_diagram runs no command.",
+        properties = {
+          lsp_calls = {
+            type = "object",
+            additionalProperties = false,
+            required = { "path", "line", "col", "direction" },
+            description = "Build the graph from the language server's call hierarchy at a position. The file must already"
+              .. " be open in a Neovim buffer. Each node gets a ref from the server. Edges point from caller to callee.",
+            properties = {
+              path = str("File holding the function."),
+              line = { type = "integer", minimum = 1, maximum = 2147483647, description = "1-based line of the function name." },
+              col = { type = "integer", minimum = 1, maximum = 2147483647, description = "1-based byte column inside the function name." },
+              direction = { type = "string", enum = { "incoming", "outgoing" },
+                description = "incoming: who calls it; outgoing: what it calls." },
+              depth = { type = "integer", minimum = 1, maximum = 6, description = "Call levels to follow; default 2." },
+            },
+          },
+          format = { type = "string", enum = { "csv", "json" }, description = "Edge list format." },
+          path = str("Edge list file; a loaded buffer for the file takes precedence."),
+          bufnr = { type = "integer", minimum = 1, description = "Loaded buffer holding the edge list." },
+          start_line = { type = "integer", minimum = 1, description = "First buffer line, header included." },
+          end_line = { type = "integer", minimum = 1, description = "Last buffer line." },
+          from = str("Column naming the edge's source node."),
+          to = str("Column naming the edge's target node."),
+          label = str("Column holding the edge label."),
         },
       },
       sequence = {

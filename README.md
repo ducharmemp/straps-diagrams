@@ -1,6 +1,6 @@
 # straps-diagrams
 
-A `show_diagram` tool for [straps.nvim](https://github.com/ducharmemp/straps) agents. It draws a flow diagram (a directed graph laid out top-down) or a sequence diagram (participants and the messages between them) as box-drawing text in a scratch split beside the transcript. The plugin also adds a `# Diagrams` system-prompt section and a `skill.diagramming` entry that send the agent to the tool when an answer explains how control or data moves through code. Every node, edge, participant and message can carry a reference to a file and line. The tool does not open those files when drawing; `gf` and `]e` open them in a preview window.
+A `show_diagram` tool for [straps.nvim](https://github.com/ducharmemp/straps) agents. It draws a flow diagram (a directed graph laid out top-down) or a sequence diagram (participants and the messages between them) as box-drawing text in a scratch split beside the transcript. The plugin also adds a `# Diagrams` system-prompt section and a `skill.diagramming` entry that send the agent to the tool when an answer explains how control or data moves through code. Every node, edge, participant and message can carry a reference to a file and line. The tool does not open those files when drawing; `gf` and `]e` open them in a preview window. A flow diagram can also come from a `source`: the language server's call hierarchy, which supplies the nodes, edges and references, or an edge list in a CSV or JSON file.
 
 This drawing is the output for nodes `normalize`, `lay out`, `route` and `open split`, and edges `normalize → lay out` (label `valid`), `lay out → route`, `route → lay out` (label `grow h`) and `route → open split`:
 
@@ -40,12 +40,47 @@ This drawing is the output for nodes `normalize`, `lay out`, `route` and `open s
 | `kind` | `"flow"` or `"sequence"`. Required. |
 | `title` | Winbar text: one line, at most 200 cells, not made only of spaces. |
 | `split` | `"vertical"` or `"horizontal"`; overrides the configured default when the tab has no diagram split yet. An existing diagram split is reused as it is. |
-| `flow` | `{ nodes = [{ id, label?, ref? }], edges = [{ from, to, label?, ref? }] }`. Required for a flow diagram and refused for a sequence diagram. |
+| `flow` | `{ nodes = [{ id, label?, ref? }], edges = [{ from, to, label?, ref? }] }`. Required for a flow diagram without `source`, and refused for a sequence diagram. |
+| `source` | Builds the flow section; see [Sources](#sources). Refused together with `flow` and for a sequence diagram. |
 | `sequence` | `{ participants = [{ id, label?, ref? }], messages = [{ from, to, text, ref?, reply? }] }`. Required for a sequence diagram and refused for a flow diagram. |
 
 A `ref` is `{ path, line }`, with `line` from 1 to 2147483647. The tool stores the path absolute: `~` and a leading `~/` expand to the home directory, a relative path joins Neovim's working directory, `.` and `..` collapse, and `$VAR` stays literal. A path that starts with `~` followed by a character other than `/` is refused. A label defaults to the id. Ids, labels, edge labels and message text wrap at `label_width` cells to at most `label_lines` lines; longer text is refused, and an id is checked even when a label is given. Widths are measured with `nvim_strwidth`, so the window does not affect them. In ids, labels, edge labels, message text and `title`, a character whose width is not 1 or 2 cells and a word that starts with a combining mark are refused. `ref.path` must be valid UTF-8. Those fields and `ref.path` refuse Unicode format characters, C0 and C1 controls and DEL, overlong UTF-8 encodings of any character, lead bytes F5 to FD, UTF-16 surrogates, and code points above U+10FFFF. The tool refuses an empty or duplicate id (text made only of spaces, including no-break and ideographic spaces, Hangul fillers and the blank braille pattern, counts as empty; the same rule applies to `title`), a tab or control character in any text, an unknown `from` or `to`, unknown keys (including `match` in a ref), and any count over its limit. A refusal returns `show_diagram: <reason>` and opens nothing.
 
-A successful call returns `opened a flow diagram — <title> (N nodes, M edges, W×H cells; K references)` or the sequence equivalent with participants and messages. The title part is absent without a title. Notes follow after `; `: the number of edges drawn upward to close cycles, and a warning when the diagram is wider than its window.
+A successful call returns `opened a flow diagram — <title> (N nodes, M edges, W×H cells; K references)` or the sequence equivalent with participants and messages. The title part is absent without a title. Notes follow after `; `: the source and, for a call hierarchy, whether it was truncated; for an edge list, the number of duplicate rows drawn as one edge; the number of edges drawn upward to close cycles; and a warning when the diagram is wider than its window.
+
+## Sources
+
+`source` replaces `flow` in a flow diagram. The tool builds the nodes and edges, then applies every rule and limit from [Input](#input) to them. A built label longer than `label_lines` lines of `label_width` cells ends in `…` instead of refusing the call. Spaces, tabs, other blank characters, control, format and zero-width characters, a combining mark with no base, and characters wider than 2 cells separate words, and a character keeps at most 8 combining marks; each run of them becomes one space and leading and trailing runs are dropped, before the label is measured. Each byte that is not part of a valid UTF-8 sequence (NUL, an encoded surrogate, a lead byte above F4) becomes `?` and valid characters around it stay. A function name left with no visible text is labelled `?`; for an edge list, see [Edge list](#edge-list).
+
+While it builds the nodes and labels, the tool lets Neovim handle input and timers after every 20 ms of work, so a large source keeps the editor responsive. Cancelling the Straps turn during that work returns `cancelled`.
+
+### Call hierarchy
+
+`source = { lsp_calls = { path, line, col, direction, depth? } }`, with no other key in `source`. `line` and `col` are 1-based, and `col` is a byte column inside the function's name; a `col` past the end of the line is sent as the line's end. `direction` is `"incoming"` (who calls the function) or `"outgoing"` (what it calls). `depth` runs from 1 to 6, default 2.
+
+1. `path` must resolve, through symlinks, to a file open in a loaded buffer; the tool uses that buffer as it is, unsaved edits included. It loads no file, so it runs no filetype autocommand and starts no language server; open the file in Neovim first. It waits up to 1 s for an attached LSP client whose server advertises `callHierarchyProvider`.
+2. It sends `textDocument/prepareCallHierarchy` at the position, converting the byte column with the client's offset encoding.
+3. It follows `callHierarchy/incomingCalls` or `callHierarchy/outgoingCalls` breadth-first to `depth`, on the same client. Each request waits at most 5 s; on timeout or when the Straps turn is cancelled, the tool sends `$/cancelRequest` for the pending request. A function reached twice is one node, so cycles end.
+4. Each node's label is the function name. When two nodes share a name, each of them that has a ref adds the path, relative to the working directory or shortened with `~`, and the line. Each node's `ref` is the server's selection range start, or its range start when the selection range is missing or malformed; an item whose URI is not a `file:` URI, or whose path is not valid UTF-8 or holds a control or Unicode format character, has no ref. Edges run from caller to callee, and `×N` labels an edge with N call sites, summed when the server lists the same callee more than once.
+5. At `max_nodes` nodes the tool stops adding nodes but still adds edges between nodes it has; at `max_edges` edges it stops adding edges. It adds no node without its edge. The result says `truncated at max_nodes N or max_edges M, K calls not drawn`.
+
+Refusals:
+
+- `no such file: <path>`, and `<path> is not open in a buffer; open it in Neovim first`;
+- `no LSP client attached to <path> yet; if a server is starting, retry in a few seconds`, `no attached LSP server supports call hierarchy`, `<path> has no line <N>`, `no callable symbol at <path>:<line>:<col>`;
+- for a request, where `<method>` is `prepareCallHierarchy`, `callHierarchy/incomingCalls` or `callHierarchy/outgoingCalls`: `<method> timed out`, `<method> request failed` when the client does not send it, `<method> returned a malformed result`, and `<method> <message>` with the server's error message;
+- `cancelled` when the Straps turn is cancelled;
+- `source.lsp_calls must be the only key in source`, and `lsp_calls requires an asynchronous Straps context` for a direct Lua call without `ctx.await`.
+
+The LSP requests yield to Neovim's event loop; layout still runs on the main thread.
+
+Checked with pyright 1.1.415, which supports call hierarchy, and lua-language-server 3.19.2, which does not advertise it and gets the second refusal.
+
+### Edge list
+
+`source = { format, path | bufnr, start_line?, end_line?, from, to, label? }`. `format` is `"csv"` or `"json"`; the file and buffer rules, size limits and parsing are Straps' `straps.tabular` (the same reader as straps-chartifier's `source`), so this source needs a Straps revision that has that module and is refused with `file sources require a straps revision with straps.tabular` without it. `from`, `to` and `label` name columns. A row number in a refusal counts data rows from 1, after the header. Nodes are the distinct `from` and `to` values in first-seen order, compared after the cleaning described in [Sources](#sources), so `b` and ` b ` are one node (a cell over 4,096 characters is compared on its first 4,096 characters after cleaning plus the whole cell as written); an edge list with more distinct values than `max_nodes` is refused with `the edge list has more than max_nodes (<N>) distinct nodes`, and one with more distinct edges than `max_edges` with `the edge list has more than max_edges (<N>) distinct edges`; numbers and booleans become text, numbers with every significant digit (`123456789012341`, `0.1`), so a JSON number `1` and a string `"1"` are the same node; a JSON integer of 2^53 or more, or an infinite number, is refused because the JSON decoder cannot keep it exact, so write such ids as strings. A `from` or `to` cell with no visible text is refused; a cell made only of invalid bytes has the visible text `?`. A `from`, `to` or `label` that names no column is refused with `source has no column "<name>"`. Empty `label` cells, cells with no visible text, and cells holding an array or object draw no label. Rows with the same `from`, `to` and label text (compared after cleaning and before the label is cut) draw one edge, and the result says `N duplicate rows drawn as one edge`. Nodes from an edge list have no refs.
+
+Use it for a graph a command produced, such as `jj log` parents or an import graph: run the command with the normal Straps permissions, save its output, then pass the file. `show_diagram` runs no command.
 
 ## Flow layout
 
@@ -78,7 +113,9 @@ A new diagram reuses the diagram split in the current tab or opens one. The plug
 
 ## References and file access
 
-`show_diagram` opens no file. A ref is checked only for its shape, stored, and drawn; a ref to a missing file or to a line past the end draws like any other. The call result reports the number of refs and nothing about the files.
+Without `source`, `show_diagram` opens no file. A ref is checked only for its shape, stored, and drawn; a ref to a missing file or to a line past the end draws like any other. The call result reports the number of refs and nothing about the files.
+
+With `source.lsp_calls`, the tool reads only a buffer that is already loaded and the language server already attached to it; the language server reads whatever files it indexes. The diagram and the result then show function names, paths and lines from the server. With an edge-list source, the tool reads the named file or buffer, and the result names it and its row count; the nodes show its cell values.
 
 The file is opened when you press `gf`, `<CR>`, `]e` or `[e`. These checks run then, in order, and a refusal shows as a `straps_diagrams:` warning:
 
@@ -93,7 +130,7 @@ A file replaced between those checks and the load is loaded as it is at load tim
 
 What this means for an agent session:
 
-- A call tells the agent nothing about the filesystem: not whether a path exists, its length, or its contents.
+- A call without `source` tells the agent nothing about the filesystem: not whether a path exists, its length, or its contents. A refusal from a sourced call can say whether a path exists, and a successful one reports what the server or the file contains.
 - The plugin refuses no path for its location: a ref to a Straps key file, or any other file that passes the checks above, opens in the preview window when the user presses `]e`. The jump returns nothing to the agent, but afterwards Straps tools can report the file: `context` lists the preview window's file path, and `diagnostics` called without a path returns the buffer's name and diagnostic messages when it has diagnostics. Straps' `read_file` reads key files without any jump.
 - The plugin declares the tool with `capability = "read"`, which the ordinary Straps gate allows without asking outside contextual mode.
 
@@ -156,5 +193,13 @@ Highlight groups, defined with `default = true`: `StrapsDiagramBox` (links to `F
 nix develop -c sh -c 'for t in tests/*_spec.lua; do busted "$t" < /dev/null || exit 1; done'
 nix flake check
 ```
+
+`tests/live/calls.lua` runs the call hierarchy source against a real pyright and prints the graph for `main` (outgoing) and `lex` (incoming):
+
+```sh
+nix shell nixpkgs#pyright -c nvim --headless -u NONE -l tests/live/calls.lua
+```
+
+Check that the outgoing graph is `main → parse → lex` with `×2` on the second edge.
 
 `STRAPS_ROOT` names the straps checkout the specs load; the devShell sets it to the flake input unless it is already set, and `tests/helpers.lua` falls back to `.ref/straps` then `../straps`. Run one busted process per spec file: the specs assume a fresh Neovim.

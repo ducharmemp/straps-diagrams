@@ -25,7 +25,7 @@ describe("normalize refusals", function()
   local long = string.rep("word ", 40)
   local cases = {
     { "unknown kind", { kind = "pie" }, 'kind must be "flow" or "sequence"' },
-    { "missing section", { kind = "flow" }, "a flow diagram needs a flow section" },
+    { "missing section", { kind = "flow" }, "a flow diagram needs a flow section or a source" },
     { "other kind's section", { kind = "flow", flow = { nodes = { { id = "a" } } }, sequence = {} },
       "a flow diagram must not carry a sequence section" },
     { "unknown top-level key", { kind = "flow", flow = { nodes = { { id = "a" } } }, colour = 1 }, "input has unknown key colour" },

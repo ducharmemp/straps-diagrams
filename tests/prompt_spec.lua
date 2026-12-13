@@ -122,3 +122,11 @@ describe("register after straps setup", function()
     end
   end)
 end)
+
+describe("source and tree guidance", function()
+  it("points call chains at lsp_calls and single-parent hierarchies at show_tree", function()
+    local layer = prompt.LAYER:gsub("%s+", " ")
+    assert.truthy(layer:find("pass source = { lsp_calls = { path, line, col, direction } } instead of flow", 1, true))
+    assert.truthy(layer:find("For a hierarchy where every node has one parent, call show_tree when it is registered.", 1, true))
+  end)
+end)

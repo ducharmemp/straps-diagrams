@@ -23,9 +23,36 @@ kind is "flow" or "sequence". A flow takes flow = {nodes, edges}: nodes are
 {id, label?, ref?}, edges are {from, to, label?, ref?}. A sequence takes
 sequence = {participants, messages}: participants are {id, label?, ref?},
 messages are {from, to, text, ref?, reply?}. title (one line, at most 200
-cells) goes in the winbar. A ref is {path, line}. The tool does not read the
-file when drawing: a ref to a missing file or a line past the end draws.
+cells) goes in the winbar. A ref is {path, line}. The tool does not read a
+ref's file when drawing: a ref to a missing file or a line past the end draws.
 Invalid input returns "show_diagram: <reason>" and opens nothing.
+
+*straps-diagrams-source*
+A flow diagram takes source in place of flow.
+source = { lsp_calls = { path, line, col, direction, depth? } } needs path
+open in a buffer; it loads no file and starts no language server. It waits
+up to 1 s for an LSP client with call hierarchy support, and follows
+incoming or outgoing calls from the function at line and byte column col to
+depth (1 to 6, default 2). Nodes get refs from the server; edges run caller
+to callee; "×N" marks N call sites. The result reports truncation at
+max_nodes or max_edges. A cancelled turn or a 5 s timeout sends
+$/cancelRequest for the pending request.
+source = { format, path or bufnr, start_line?, end_line?, from, to, label? }
+reads a CSV or JSON edge list through straps.tabular; nodes are the
+distinct from and to values after the cleaning below, comparing at most
+4096 cleaned characters plus the raw cell; duplicate rows draw one edge;
+more distinct values than max_nodes, or more distinct edges than
+max_edges, is refused. A built label
+longer than label_lines lines ends in "…". Blank, control, format and
+zero-width characters collapse to one space before the label is measured,
+a character keeps at most 8 combining marks, and each invalid UTF-8 byte
+becomes "?". A
+from or to cell with no visible text is refused; a label cell with none
+draws no label. Without straps.tabular the source is refused with "file
+sources require a straps revision with straps.tabular". show_diagram runs
+no command. While it builds nodes and labels from either source, the tool
+lets Neovim handle input and timers after every 20 ms of work; a cancelled
+turn returns "cancelled".
 
 Flow diagrams lay out top-down. An edge that closes a cycle draws upward;
 a self-loop draws as a row inside its node's box. Layers with many edges
@@ -46,8 +73,8 @@ setup({ prompt_layer = false }) to remove it.
 The tool stores a ref path absolute: ~ and a leading ~/ expand to the home
 directory, a relative path joins Neovim's working directory, . and ..
 collapse, and $VAR stays literal. A path that starts with ~ followed by a
-character other than / is refused. show_diagram opens no file, so a call tells
-the agent nothing about the filesystem.
+character other than / is refused. Without source, show_diagram opens no
+file, so a call tells the agent nothing about the filesystem.
 
 The file is opened when the user presses gf, <CR>, ]e or [e. Then, in order: .
 and .. collapse lexically and a path that does not then resolve through

@@ -75,7 +75,7 @@ function M.has_control(s)
   return false
 end
 
-local function blank(s)
+function M.blank(s)
   for _, code in ipairs(vim.fn.str2list(s)) do
     if code > 32 and not vim.tbl_contains(BLANK_CHARS, code) then return false end
   end
@@ -96,7 +96,7 @@ end
 local function text_lines(s, what, config)
   if type(s) ~= "string" then return nil, what .. " must be a string" end
   if M.has_control(s) then return nil, what .. " must not contain tabs or control characters" end
-  if blank(s) then return nil, what .. " must not be empty" end
+  if M.blank(s) then return nil, what .. " must not be empty" end
   local bad = character_problem(s)
   if bad then return nil, what .. bad end
   local lines = M.wrap(s, config.label_width)
@@ -218,11 +218,13 @@ function M.normalize(input, config)
   if kind ~= "flow" and kind ~= "sequence" then return nil, 'kind must be "flow" or "sequence"' end
   local other = kind == "flow" and "sequence" or "flow"
   if input[other] ~= nil then return nil, ("a %s diagram must not carry a %s section"):format(kind, other) end
-  if type(input[kind]) ~= "table" then return nil, ("a %s diagram needs a %s section"):format(kind, kind) end
+  if type(input[kind]) ~= "table" then
+    return nil, kind == "flow" and "a flow diagram needs a flow section or a source" or "a sequence diagram needs a sequence section"
+  end
   local spec = { kind = kind, notes = {} }
   if input.title ~= nil then
     local t = input.title
-    if type(t) ~= "string" or M.has_control(t) or blank(t) then
+    if type(t) ~= "string" or M.has_control(t) or M.blank(t) then
       return nil, "title must be a non-empty single-line string without control characters"
     end
     local bad = character_problem(t)

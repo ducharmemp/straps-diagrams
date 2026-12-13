@@ -100,7 +100,7 @@ local function canvas_size(lines)
   return width, #lines
 end
 
-local function confirmation(spec, rendered, refs, window_width)
+local function confirmation(spec, rendered, refs, window_width, source_notes)
   local parts = { ("opened a %s diagram"):format(spec.kind) }
   if spec.title then parts[#parts + 1] = (" — %s"):format(spec.title) end
   local width, height = canvas_size(rendered.lines)
@@ -111,7 +111,7 @@ local function confirmation(spec, rendered, refs, window_width)
     parts[#parts + 1] = (" (%d participants, %d messages, %d×%d cells; %d references)")
       :format(#spec.participants, #spec.messages, width, height, refs)
   end
-  local notes = vim.list_extend({}, rendered.notes or {})
+  local notes = vim.list_extend(vim.list_extend({}, source_notes or {}), rendered.notes or {})
   if window_width and width > window_width then
     notes[#notes + 1] = ("wider than the window (%d > %d cells)"):format(width, window_width)
   end
@@ -122,7 +122,9 @@ end
 function M.show_diagram(input, ctx)
   local function refusal(err) return "show_diagram: " .. tostring(err) end
   if type(input) ~= "table" then return refusal("input must be an object") end
-  local spec, err = require("straps_diagrams.normalize").normalize(input, M.config)
+  local resolved, source_notes = require("straps_diagrams.sources").resolve(input, ctx, M.config)
+  if not resolved then return refusal(source_notes) end
+  local spec, err = require("straps_diagrams.normalize").normalize(resolved, M.config)
   if not spec then return refusal(err) end
   local refs = 0
   for _, key in ipairs({ "nodes", "edges", "participants", "messages" }) do
@@ -146,7 +148,7 @@ function M.show_diagram(input, ctx)
     title = spec.title, highlight = M.config.highlight, split = spec.split or M.config.split,
   })
   if not opened then return refusal(buf) end
-  return confirmation(spec, rendered, refs, view.text_width(win))
+  return confirmation(spec, rendered, refs, view.text_width(win), source_notes)
 end
 
 function M.status()
