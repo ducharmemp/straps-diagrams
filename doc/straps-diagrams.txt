@@ -1,116 +1,613 @@
-*straps-diagrams.txt* Flow and sequence diagrams for Straps agents
+*straps-diagrams.txt*  Flow and sequence diagrams for Straps agents
 
-*straps-diagrams* *straps-diagrams-setup*
-After installing Straps and this plugin on runtimepath: >lua
-  require("straps").setup()
-  require("straps_diagrams").setup({ split = "vertical" })
+                                                             *straps-diagrams*
+The agent draws flow and sequence diagrams as text; press gf on a node to open
+the file it references. An extension for Straps (|straps|). License: MIT.
+
+==============================================================================
+CONTENTS                                            *straps-diagrams-contents*
+
+  1. Introduction ........................... |straps-diagrams-intro|
+     Data and cost .......................... |straps-diagrams-data|
+  2. Requirements ........................... |straps-diagrams-requirements|
+  3. Installation ........................... |straps-diagrams-install|
+  4. Usage .................................. |straps-diagrams-usage|
+  5. The show_diagram tool .................. |straps-diagrams-tool|
+     Sources ................................ |straps-diagrams-source|
+     Call hierarchy ......................... |straps-diagrams-lsp-calls|
+     Edge list .............................. |straps-diagrams-edge-list|
+  6. Flow layout ............................ |straps-diagrams-flow-layout|
+  7. Sequence layout ................... |straps-diagrams-sequence-layout|
+  8. Keys and diagram windows ............... |straps-diagrams-keys|
+  9. References and file access ............. |straps-diagrams-refs|
+  10. Contextual mode ....................... |straps-diagrams-contextual|
+  11. Configuration ......................... |straps-diagrams-config|
+  12. Highlight groups ...................... |straps-diagrams-highlights|
+  13. Status and health check ............... |straps-diagrams-health|
+  14. Registry entries ...................... |straps-diagrams-registry|
+
+==============================================================================
+1. INTRODUCTION                                        *straps-diagrams-intro*
+
+When an answer explains how control or data moves through code, the agent
+draws a flow diagram (a directed graph laid out top-down) or a sequence
+diagram (participants and the messages between them) as box-drawing text in a
+scratch split beside the transcript. straps-diagrams registers a
+`show_diagram` tool for this, plus a "# Diagrams" system-prompt section and a
+`skill.diagramming` entry that tell the agent to call the tool.
+
+Every node, edge, participant and message can carry a reference to a file and
+line. The tool does not open those files when drawing; gf and ]e open them in
+a preview window. A flow diagram can also come from a source: the language
+server's call hierarchy, which supplies the nodes, edges and references, or an
+edge list in a CSV or JSON file.
+
+This drawing is the output for the nodes "router", "handler", "query" and
+"database" and these edges:
+
+    router  → handler    (label "valid")
+    handler → query
+    query   → handler    (label "retry")
+    query   → database
+
+Output: >
+    ┌────────┐
+    │ router │
+    └────┬───┘
+         │
+         │
+         │ valid
+         │
+         ▼
+    ┌─────────┐
+    │ handler │
+    └──┬──────┘
+       │   ▲
+       └┐  │
+        │  │
+        │  │ retry
+        │  │
+        │  └┐
+        ▼   │
+      ┌─────┴─┐
+      │ query │
+      └───┬───┘
+          │
+          ▼
+    ┌──────────┐
+    │ database │
+    └──────────┘
 <
-The Lua module keeps its underscore name. setup(opts) returns the module.
-Unknown keys, wrong types, out-of-bound integers and a split other than
-vertical or horizontal raise errors before the configuration changes.
-Options and bounds:
-  max_nodes 1..200 (60)          max_edges 0..400 (150)
-  max_dummies 0..2000 (600)      max_cells 1000..2000000 (200000)
-  max_participants 1..40 (12)    max_messages 1..400 (100)
-  label_width 8..60 (24)         label_lines 1..6 (3)
-  max_route_steps 10000..3000000 (1000000)
-  highlight (true)  prompt_layer (true)  split vertical|horizontal (vertical)
-Call setup after Straps setup so the prompt section registers after the core
-layers. status().prompt_layer reports the layer state.
+                              *straps-diagrams-data* *straps-diagrams-privacy*
+straps-diagrams makes no network requests of its own. Straps sends this
+extension's tool definition, tool results and prompt text to your session's
+provider with the rest of the session; the extension sends nothing else and
+costs nothing on its own.
 
-*straps-diagrams-tool* *tool.show_diagram*
-kind is "flow" or "sequence". A flow takes flow = {nodes, edges}: nodes are
-{id, label?, ref?}, edges are {from, to, label?, ref?}. A sequence takes
-sequence = {participants, messages}: participants are {id, label?, ref?},
-messages are {from, to, text, ref?, reply?}. title (one line, at most 200
-cells) goes in the winbar. A ref is {path, line}. The tool does not read a
-ref's file when drawing: a ref to a missing file or a line past the end draws.
-Invalid input returns "show_diagram: <reason>" and opens nothing.
+==============================================================================
+2. REQUIREMENTS                                 *straps-diagrams-requirements*
 
-*straps-diagrams-source*
-A flow diagram takes source in place of flow.
-source = { lsp_calls = { path, line, col, direction, depth? } } needs path
-open in a buffer; it loads no file and starts no language server. It waits
-up to 1 s for an LSP client with call hierarchy support, and follows
-incoming or outgoing calls from the function at line and byte column col to
-depth (1 to 6, default 2). Nodes get refs from the server; edges run caller
-to callee; "×N" marks N call sites. The result reports truncation at
-max_nodes or max_edges. A cancelled turn or a 5 s timeout sends
-$/cancelRequest for the pending request.
-source = { format, path or bufnr, start_line?, end_line?, from, to, label? }
-reads a CSV or JSON edge list through straps.tabular; nodes are the
-distinct from and to values after the cleaning below, comparing at most
-4096 cleaned characters plus the raw cell; duplicate rows draw one edge;
-more distinct values than max_nodes, or more distinct edges than
-max_edges, is refused. A built label
-longer than label_lines lines ends in "…". Blank, control, format and
-zero-width characters collapse to one space before the label is measured,
-a character keeps at most 8 combining marks, and each invalid UTF-8 byte
-becomes "?". A
-from or to cell with no visible text is refused; a label cell with none
-draws no label. Without straps.tabular the source is refused with "file
-sources require a straps revision with straps.tabular". show_diagram runs
-no command. While it builds nodes and labels from either source, the tool
-lets Neovim handle input and timers after every 20 ms of work; a cancelled
-turn returns "cancelled".
+- Neovim 0.11 or newer.
+- Straps on 'runtimepath'.
+- Edge-list sources need a Straps revision that has the straps.tabular module
+  (|straps-tabular|). Straps commit 46a1a48 (2026-12-13) added it.
+- Call-hierarchy sources need a language server that advertises
+  callHierarchyProvider. pyright 1.1.415 supports it; lua-language-server
+  3.19.2 does not advertise it.
 
-Flow diagrams lay out top-down. An edge that closes a cycle draws upward;
-a self-loop draws as a row inside its node's box. Layers with many edges
-between them can exceed max_route_steps and are refused. max_dummies counts
-dummy nodes and one label node per labelled edge.
+==============================================================================
+3. INSTALLATION              *straps-diagrams-setup* *straps-diagrams-install*
 
-Layout and routing run on the main thread and Neovim does not respond
-until the call returns. A refused 10-by-10 complete bipartite flow took
-2.1 s at the default max_route_steps and 6.1 s at 3000000 (measured under
-nvim -l on one machine).
+straps-suite includes this extension as `extensions.diagrams`
+(|straps-suite-diagrams|). Under straps-suite, the suite performs
+registration: its prepare() stops the plugin script from registering, and
+its setup() calls setup() here with the suite's settings.
 
-The ordinary Straps gate treats show_diagram as read. Straps contextual
-mode denies it before it draws. Straps refuses to construct a
-contextual session while the diagrams prompt layer is registered; call
-setup({ prompt_layer = false }) to remove it.
+Manual install ~
+Put Straps and this repository on 'runtimepath', then call setup() after
+Straps setup: >lua
+    require("straps").setup()
+    require("straps_diagrams").setup({ split = "vertical" })
+<
+setup(opts) returns the module. Unknown keys, wrong types, integers outside
+their bounds and a split other than "vertical" or "horizontal" raise errors
+before the configuration changes.
 
-*straps-diagrams-refs*
-The tool stores a ref path absolute: ~ and a leading ~/ expand to the home
-directory, a relative path joins Neovim's working directory, . and ..
-collapse, and $VAR stays literal. A path that starts with ~ followed by a
-character other than / is refused. Without source, show_diagram opens no
-file, so a call tells the agent nothing about the filesystem.
+                                                  *straps_diagrams.register()*
+Straps composes the system prompt from fn.system_prompt_layer.* entries in
+registration order, so register() defines the layer only once Straps' own
+layers exist. The plugin file registers at load and again on VimEnter. A
+Straps loaded later needs the explicit setup() call, which warns with
+"straps_diagrams: <reason>" when the layer cannot register.
 
-The file is opened when the user presses gf, <CR>, ]e or [e. Then, in order: .
-and .. collapse lexically and a path that does not then resolve through
-symlinks is refused as "no such file"; a loaded buffer is shown as it is;
-otherwise the target must be a readable regular file of at most 4 MiB and not
-one read through an autocommand (gzip, zip and tar plugins); the file loads
-and the line clamps to its length. Refusals and a failed load name the stored
-path. A FIFO swapped in between those checks and the load blocks Neovim. The
-plugin refuses no path for its location: a ref to a Straps key file, or any
-other file that passes these checks, opens. The jump returns nothing to the
-agent, but afterwards the Straps context tool lists the preview window's file
-path, and diagnostics called without a path returns the buffer's name and
-diagnostic messages when it has diagnostics. The Straps read_file tool reads
-key files without any jump. capability "read" is allowed without a prompt
-outside contextual mode.
+lazy.nvim: >lua
+    {
+      'ducharmemp/straps-diagrams',
+      lazy = false,
+      dependencies = { 'ducharmemp/straps' },
+      main = 'straps_diagrams',
+      opts = {},
+    }
+<
+Keep your Straps spec with its setup() call; lazy.nvim runs it before this
+extension's setup.
 
-*straps-diagrams-keys*
-gf, <CR>   Open the ref at the cursor in a preview window.
-]e, [e     Move to the next or previous element with a ref and open it.
-g?         Show the key reference.
-Focus stays in the diagram. The preview window is a window in the current tab
-that already shows the file, else the window that last showed a ref in this
-tab, else a new split below an editable window, else a new split below the
-diagram. Floating windows, session windows, special buffers, w:straps_view
-windows, winfixbuf windows and windows with a modified buffer that cannot be
-hidden are never used. Up to 20 diagram buffers stay listed; use :ls and
-:buffer {number} to revisit them. At the limit a new diagram evicts the oldest
-one not shown in any window, else the one shown only in the window it reuses;
-when neither exists, it is refused with "diagram history is full".
+vim.pack (requires Neovim 0.12): >lua
+    vim.pack.add({
+      'https://github.com/ducharmemp/straps',
+      'https://github.com/ducharmemp/straps-diagrams',
+    })
+    require('straps').setup()
+    require('straps_diagrams').setup()
+<
+Nixvim: add the flake inputs >nix
+    {
+      inputs.straps.url = "github:ducharmemp/straps";
+      inputs.straps-diagrams.url = "github:ducharmemp/straps-diagrams";
+    }
+<
+and in your Nixvim configuration, import the module next to the Straps
+module: >nix
+    {
+      imports = [
+        inputs.straps.nixvimModules.default
+        inputs.straps-diagrams.nixvimModules.default
+      ];
+      plugins.straps.enable = true;
+      plugins.straps-diagrams.enable = true;
+      plugins.straps-diagrams.settings.label_width = 30;
+    }
+<
+The module passes plugins.straps-diagrams.settings to setup() unchanged and
+runs setup() after Straps' setup with lib.mkAfter.
 
-*straps-diagrams-highlights*
-StrapsDiagramBox (Function), StrapsDiagramEdge (Comment), StrapsDiagramArrow
-(Special) and StrapsDiagramRef (Underlined) are defined with default = true.
+trynix is a flake package that starts Neovim with Straps and this extension
+configured: >sh
+    nix run github:ducharmemp/straps-diagrams#trynix
+<
+This trynix pins a Straps without straps.tabular, so edge-list files fail
+there. To try them, use the suite's trynix. Without a key for TypeSafe, a
+third-party rating service, the suite's classifier denies every tool call it
+assesses; with a key it sends agent tool calls to TypeSafe, and some of them
+to Anthropic or OpenAI under your login. Enter the key with
+`read -rs TYPESAFE_API_KEY && export TYPESAFE_API_KEY` first. Then run: >sh
+    nix run github:ducharmemp/straps-suite#trynix
+<
+==============================================================================
+4. USAGE                  *straps-diagrams-usage* *straps-diagrams-quickstart*
 
-*straps-diagrams-health*
-:checkhealth straps_diagrams reports registration and warns when
-ambiwidth=double or setcellwidths() widens a diagram glyph.
+Explain a code path ~
+Ask how control or data moves through code: "How does a request reach the
+database?" The agent calls show_diagram and a flow diagram opens in a split.
+Press ]e to step through the nodes that reference files; each opens in a
+preview window.
+
+Draw a call graph ~
+Open the file in Neovim so its language server attaches, then ask: "Draw what
+main calls, two levels deep." The agent passes source.lsp_calls and the server
+supplies the nodes and references.
+
+Draw a graph from a file ~
+For a graph a command produced, such as jj log parents or an import graph, the
+agent runs the command with the normal Straps permissions, saves its output as
+CSV or JSON, and passes the file as an edge-list source. show_diagram runs no
+command.
+
+==============================================================================
+5. THE SHOW_DIAGRAM TOOL           *straps-diagrams-tool* *tool.show_diagram*
+                                                       *straps-diagrams-tools*
+
+Fields:
+- kind: "flow" or "sequence". Required.
+- title: winbar text; one line, at most 200 cells, not made only of spaces.
+- split: "vertical" or "horizontal". Overrides the configured default when the
+  tab has no diagram split yet. An existing diagram split is reused as it is.
+- flow: required for a flow diagram without source, and refused for a
+  sequence diagram. Shape:
+  { nodes = [{ id, label?, ref? }], edges = [{ from, to, label?, ref? }] }
+- source: builds the flow section (|straps-diagrams-source|). Refused together
+  with flow and for a sequence diagram.
+- sequence: required for a sequence diagram and refused for a flow diagram.
+  Shape:
+  { participants = [{ id, label?, ref? }],
+    messages = [{ from, to, text, ref?, reply? }] }
+
+References ~
+A ref is { path, line }, with line from 1 to 2147483647. The tool stores the
+path absolute: ~ and a leading ~/ expand to the home directory, a relative
+path joins Neovim's working directory, . and .. collapse, and $VAR stays
+literal. A path that starts with ~ followed by a character other than / is
+refused.
+
+Text rules ~
+A label defaults to the id. Ids, labels, edge labels and message text wrap at
+label_width cells to at most label_lines lines; longer text is refused, and an
+id is checked even when a label is given. Widths are measured with
+nvim_strwidth, so the window does not affect them.
+
+In ids, labels, edge labels, message text and title, the tool refuses a
+character whose width is not 1 or 2 cells and a word that starts with a
+combining mark. ref.path must be valid UTF-8. Those fields and ref.path refuse
+Unicode format characters, C0 and C1 controls and DEL, overlong UTF-8
+encodings of any character, lead bytes F5 to FD, UTF-16 surrogates, and code
+points above U+10FFFF.
+
+The tool also refuses:
+- an empty or duplicate id. Text made only of spaces, including no-break and
+  ideographic spaces, Hangul fillers and the blank braille pattern, counts as
+  empty; the same rule applies to title.
+- a tab or control character in any text.
+- an unknown from or to.
+- unknown keys, including match in a ref.
+- any count over its limit.
+
+A refusal returns "show_diagram: <reason>" and opens nothing.
+
+Result ~
+A successful call returns "opened a flow diagram — <title> (N nodes, M edges,
+W×H cells; K references)", or the sequence equivalent with participants and
+messages. The title part is absent without a title. Notes follow after "; ":
+the source and, for a call hierarchy, whether it was truncated; for an edge
+list, the number of duplicate rows drawn as one edge; the number of edges
+drawn upward to close cycles; and a warning when the diagram is wider than its
+window.
+
+------------------------------------------------------------------------------
+SOURCES                                               *straps-diagrams-source*
+
+source replaces flow in a flow diagram. The tool builds the nodes and edges,
+then applies every rule and limit from |straps-diagrams-tool| to them.
+
+Label cleaning ~
+A built label longer than label_lines lines of label_width cells ends in "…"
+instead of refusing the call. Spaces, tabs, other blank characters, control,
+format and zero-width characters, a combining mark with no base, and
+characters wider than 2 cells separate words, and a character keeps at most 8
+combining marks. Each run of separators becomes one space, and leading and
+trailing runs are dropped, before the label is measured. Each byte that is not
+part of a valid UTF-8 sequence (NUL, an encoded surrogate, a lead byte above
+F4) becomes "?" and the valid characters around it stay. A function name left
+with no visible text is labelled "?"; for an edge list, see
+|straps-diagrams-edge-list|.
+
+While it builds the nodes and labels, the tool lets Neovim handle input and
+timers after every 20 ms of work, so a large source keeps the editor
+responsive. Cancelling the Straps turn during that work returns "cancelled".
+
+------------------------------------------------------------------------------
+CALL HIERARCHY                                     *straps-diagrams-lsp-calls*
+
+source = { lsp_calls = { path, line, col, direction, depth? } }, with no other
+key in source. line and col are 1-based, and col is a byte column inside the
+function's name; a col past the end of the line is sent as the line's end.
+direction is "incoming" (who calls the function) or "outgoing" (what it
+calls). depth runs from 1 to 6, default 2.
+
+1. path must resolve, through symlinks, to a file open in a loaded buffer. The
+   tool uses that buffer as it is, unsaved edits included. It loads no file,
+   so it runs no filetype autocommand and starts no language server; open the
+   file in Neovim first. It waits up to 1 s for an attached LSP client whose
+   server advertises callHierarchyProvider.
+2. It sends textDocument/prepareCallHierarchy at the position, converting the
+   byte column with the client's offset encoding.
+3. It follows callHierarchy/incomingCalls or callHierarchy/outgoingCalls
+   breadth-first to depth, on the same client. Each request waits at most 5 s;
+   on timeout or when the Straps turn is cancelled, the tool sends
+   $/cancelRequest for the pending request. A function reached twice is one
+   node, so cycles end.
+4. Each node's label is the function name. When two nodes share a name, each
+   of them that has a ref adds the path, relative to the working directory or
+   shortened with ~, and the line. Each node's ref is the server's selection
+   range start, or its range start when the selection range is missing or
+   malformed. An item whose URI is not a file: URI, or whose path is not valid
+   UTF-8 or holds a control or Unicode format character, has no ref. Edges run
+   from caller to callee, and "×N" labels an edge with N call sites, summed
+   when the server lists the same callee more than once.
+5. At max_nodes nodes the tool stops adding nodes but still adds edges between
+   nodes it has; at max_edges edges it stops adding edges. It adds no node
+   without its edge. The result says "truncated at max_nodes N or max_edges M,
+   K calls not drawn".
+
+The LSP requests yield to Neovim's event loop; layout still runs on the main
+thread.
+
+Refusals:
+- "no such file: <path>" and "<path> is not open in a buffer; open it in
+  Neovim first".
+- "no LSP client attached to <path> yet; if a server is starting, retry in a
+  few seconds", "no attached LSP server supports call hierarchy", "<path> has
+  no line <N>", "no callable symbol at <path>:<line>:<col>".
+- For a request, where <method> is prepareCallHierarchy,
+  callHierarchy/incomingCalls or callHierarchy/outgoingCalls: "<method> timed
+  out", "<method> request failed" when the client does not send it, "<method>
+  returned a malformed result", and "<method> <message>" with the server's
+  error message.
+- "cancelled" when the Straps turn is cancelled.
+- "source.lsp_calls must be the only key in source", and "lsp_calls requires
+  an asynchronous Straps context" for a direct Lua call without ctx.await.
+
+Checked with pyright 1.1.415, which supports call hierarchy, and
+lua-language-server 3.19.2, which does not advertise it and gets the second
+refusal.
+
+------------------------------------------------------------------------------
+EDGE LIST                                          *straps-diagrams-edge-list*
+
+source = { format, path or bufnr, start_line?, end_line?, from, to, label? }.
+format is "csv" or "json". The file and buffer rules, size limits and parsing
+are those of Straps' straps.tabular module, the same reader as
+straps-chartifier's source. Without that module the source is refused with
+"file sources require a straps revision with straps.tabular". from, to and
+label name columns. A row number in a refusal counts data rows from 1, after
+the header.
+
+Nodes ~
+Nodes are the distinct from and to values in first-seen order, compared after
+the cleaning in |straps-diagrams-source|, so "b" and " b " are one node. A
+cell over 4,096 characters is compared on its first 4,096 characters after
+cleaning plus the whole cell as written. Numbers and booleans become text,
+numbers with every significant digit (123456789012341, 0.1), so a JSON number
+1 and a string "1" are the same node. A JSON integer of 2^53 or more, or an
+infinite number, is refused because the JSON decoder cannot keep it exact;
+write such ids as strings. Nodes from an edge list have no refs.
+
+Refusals and labels ~
+- More distinct values than max_nodes: "the edge list has more than max_nodes
+  (<N>) distinct nodes".
+- More distinct edges than max_edges: "the edge list has more than max_edges
+  (<N>) distinct edges".
+- A from or to cell with no visible text is refused; a cell made only of
+  invalid bytes has the visible text "?".
+- A from, to or label that names no column: "source has no column "<name>"".
+- Empty label cells, cells with no visible text, and cells holding an array or
+  object draw no label.
+- Rows with the same from, to and label text, compared after cleaning and
+  before the label is cut, draw one edge, and the result says "N duplicate
+  rows drawn as one edge".
+
+==============================================================================
+6. FLOW LAYOUT                                   *straps-diagrams-flow-layout*
+
+The layout is a layered (Sugiyama) layout written in Lua:
+
+1. A depth-first search reverses each back edge it finds, which breaks every
+   cycle; one reversed edge can break several cycles. Reversed edges draw
+   upward, with ▲ under the original target's box. An edge from a node to
+   itself draws as a "↻ label" row inside the node's box.
+2. Each node takes the layer of its longest incoming path. A node with no
+   incoming edges then moves down as far as its out-edges allow: one layer
+   above its nearest target, or two above when that edge is labelled. A
+   labelled edge spans at least two layers, and its label sits in the layer
+   below the source, beside the edge's vertical line.
+3. Barycenter sweeps and adjacent swaps reduce crossings. Median passes set
+   the horizontal positions with a 2-cell gap between neighbours.
+4. Each channel between two layers is routed by A* search over a grid, one
+   edge segment at a time: a step costs 1, a bend 6, and a perpendicular
+   crossing 30. When a segment finds no path, the channel reroutes with that
+   segment first, up to twice per height, and then adds a row. A channel
+   taller than 2 + 3 × its segment count is refused with "show_diagram:
+   internal layout error: channel routing failed". When a routed channel has
+   more crossings than its port order forces, it is routed once more with
+   rightward segments in ascending start column and leftward segments in
+   descending start column, and the route with fewer crossings is kept; when
+   that second routing exhausts max_route_steps, the first routing is kept.
+
+A dummy node is a placeholder the layout inserts on each layer that a long
+edge crosses; max_dummies counts them plus one label node per labelled edge.
+
+Disconnected parts of the graph draw left to right in input order,
+top-aligned, 4 cells apart. The output is deterministic for a given input. A
+pair of layers where every node of 7 connects to every node of the next 7
+exceeds the default max_route_steps and is refused with "show_diagram:
+max_route_steps (N) exceeded". Split such a diagram or draw the dense part as
+one node.
+
+Layout and routing run on Neovim's main thread, so Neovim stops responding
+until the call returns. A refused 10-by-10 complete bipartite flow held the
+main thread for 2.1 s at the default max_route_steps and for 6.1 s at the
+3000000 upper bound (measured under nvim -l on one machine).
+
+==============================================================================
+7. SEQUENCE LAYOUT                           *straps-diagrams-sequence-layout*
+
+Participants draw as boxes in input order with a lifeline under each. Each
+message takes one lifeline row, its text rows, and one arrow row: "├──▶"
+rightward, "◀──┤" leftward, dashed (┄) when reply = true. A message whose from
+equals its to draws as a loop to the right of the lifeline on the three rows
+under its text. The gaps between lifelines widen so each message's text fits
+beside its sender. From 21 messages, the participant boxes repeat at the
+bottom.
+
+==============================================================================
+8. KEYS AND DIAGRAM WINDOWS  *straps-diagrams-keys* *straps-diagrams-commands*
+
+This extension defines no Ex commands. Use the agent tool or the module's
+Lua function |straps_diagrams.show_diagram()|.
+
+  gf, <CR>   Open the reference at the cursor in a preview window.
+  ]e, [e     Move to the next or previous element with a reference and open
+             it in the preview window.
+  g?         Show the key reference.
+
+Moving the cursor over label text or an arrowhead shows the element's
+description and reference below the row. Focus stays in the diagram.
+
+The preview window is the first of these that exists: a window in the current
+tab that already shows the target file, the window that last showed a
+reference in the current tab, a new split below another editable window, or a
+new split below the diagram. A floating window, a window holding a Straps
+session, a special buffer, a w:straps_view view, a winfixbuf window, or a
+window with a modified buffer that cannot be hidden is never used.
+
+A new diagram reuses the diagram split in the current tab or opens one. The
+extension keeps up to 20 listed diagram buffers, named
+straps://diagram/<bufnr> (with a -N suffix when that name is taken). Find them
+with :ls and reopen one with :buffer {number}. At the limit, a new diagram
+evicts the oldest diagram not shown in any window, else the diagram shown only
+in the window it reuses. When neither exists, the call is refused with
+"show_diagram: diagram history is full; close a diagram window before opening
+a new diagram".
+
+==============================================================================
+9. REFERENCES AND FILE ACCESS                           *straps-diagrams-refs*
+
+Without source, show_diagram opens no file. A ref is checked only for its
+shape, stored and drawn; a ref to a missing file or to a line past the end
+draws like any other. The call result reports the number of refs and nothing
+about the files.
+
+With source.lsp_calls, the tool reads only a buffer that is already loaded and
+the language server already attached to it; the language server reads whatever
+files it indexes. The diagram and the result then show function names, paths
+and lines from the server. With an edge-list source, the tool reads the named
+file or buffer, and the result names it and its row count; the nodes show its
+cell values.
+
+The file is opened when you press gf, <CR>, ]e or [e. These checks run then,
+in order, and a refusal shows as a "straps_diagrams:" warning:
+
+1. . and .. collapse lexically, then the path resolves through symlinks; a
+   path that does not resolve is refused with "no such file: <path>".
+2. A loaded buffer for the file is shown as it is, including unsaved edits.
+3. Otherwise the target must be a regular file of at most 4 MiB that Neovim
+   can read, and not one read through an autocommand (a .gz file under the
+   gzip plugin, or a .zip or .tar file). Directories, FIFOs and devices are
+   refused.
+4. The file loads into a buffer and the cursor goes to the ref's line, clamped
+   to the file's length.
+
+Refusals from these checks, and a failed load, name the stored absolute path.
+Moving the cursor over an element shows that path relative to the working
+directory or home directory, with symlinks unresolved.
+
+A file replaced between those checks and the load is loaded as it is at load
+time. A FIFO swapped in during that interval blocks Neovim. Straps states the
+same limit for itself in |straps-contextual-authorization|: target
+revalidation cannot eliminate filesystem races after a check.
+
+What this means for an agent session:
+- A call without source tells the agent nothing about the filesystem: not
+  whether a path exists, its length, or its contents. A refusal from a sourced
+  call can say whether a path exists, and a successful one reports what the
+  server or the file contains.
+- The extension refuses no path for its location: a ref to a Straps key file,
+  or any other file that passes the checks above, opens in the preview window
+  when the user presses ]e. The jump returns nothing to the agent, but
+  afterwards Straps tools can report the file: context lists the preview
+  window's file path, and diagnostics called without a path returns the
+  buffer's name and diagnostic messages when it has diagnostics. Straps'
+  read_file reads key files without any jump.
+- The extension declares the tool with capability = "read", which the ordinary
+  Straps gate allows without asking outside contextual mode.
+- A guard on read_file does not see or block an edge-list or lsp_calls read,
+  so a guard that limits what the agent reads must also inspect source.path,
+  source.bufnr and source.lsp_calls.path in show_diagram input
+  (|straps-guards|).
+
+==============================================================================
+10. CONTEXTUAL MODE                               *straps-diagrams-contextual*
+
+Straps contextual mode (|straps-contextual-authorization|) denies show_diagram
+before it draws. Straps also refuses to construct a contextual session while
+an extension prompt layer that Straps does not attest is registered, which
+includes fn.system_prompt_layer.diagrams. To use contextual mode, call
+setup({ prompt_layer = false }). That call removes the entry the extension
+registered at load. A layer you redefined yourself under that name stays and
+still blocks contextual sessions.
+
+==============================================================================
+11. CONFIGURATION           *straps-diagrams-config* *straps-diagrams-options*
+
+Pass these keys to setup(). Integers must lie within their bounds.
+
+                                                   *straps-diagrams-max_nodes*
+max_nodes          Default 60, bounds 1 to 200. Nodes per flow diagram.
+                                                   *straps-diagrams-max_edges*
+max_edges          Default 150, bounds 0 to 400. Edges per flow diagram.
+                                                 *straps-diagrams-max_dummies*
+max_dummies        Default 600, bounds 0 to 2000. Dummy nodes for edges
+                   that span several layers plus one label node per
+                   labelled edge, summed over the diagram.
+                                                   *straps-diagrams-max_cells*
+max_cells          Default 200000, bounds 1000 to 2000000. Width × height of
+                   the drawn diagram.
+                                            *straps-diagrams-max_participants*
+max_participants   Default 12, bounds 1 to 40. Participants per sequence
+                   diagram.
+                                                *straps-diagrams-max_messages*
+max_messages       Default 100, bounds 1 to 400. Messages per sequence
+                   diagram.
+                                                 *straps-diagrams-label_width*
+label_width        Default 24, bounds 8 to 60. Wrap width for labels and
+                   message text, in cells.
+                                                 *straps-diagrams-label_lines*
+label_lines        Default 3, bounds 1 to 6. Lines a label may wrap to.
+                                             *straps-diagrams-max_route_steps*
+max_route_steps    Default 1000000, bounds 10000 to 3000000. A* expansions
+                   per diagram, summed over all channels.
+                                                   *straps-diagrams-highlight*
+highlight          Default true. Place highlight extmarks.
+                                                *straps-diagrams-prompt_layer*
+prompt_layer       Default true. Register the "# Diagrams" prompt section.
+                                                       *straps-diagrams-split*
+split              Default "vertical", or "horizontal". Default split
+                   direction.
+
+==============================================================================
+12. HIGHLIGHT GROUPS                              *straps-diagrams-highlights*
+          *hl-StrapsDiagramBox* *hl-StrapsDiagramEdge* *hl-StrapsDiagramArrow*
+                                                         *hl-StrapsDiagramRef*
+
+These groups are defined with default = true, so a colorscheme or an
+nvim_set_hl call takes precedence:
+
+  StrapsDiagramBox     Links to Function.
+  StrapsDiagramEdge    Links to Comment.
+  StrapsDiagramArrow   Links to Special.
+  StrapsDiagramRef     Links to Underlined; on text whose element has a
+                       reference.
+
+Each cell takes one group, in the order Ref, Arrow, Box, Edge.
+
+==============================================================================
+13. STATUS AND HEALTH CHECK                           *straps-diagrams-health*
+
+                                                    *straps_diagrams.status()*
+require("straps_diagrams").status().prompt_layer reports "registered",
+"disabled by config.prompt_layer", or "not registered: straps setup() has not
+run".
+
+:checkhealth straps_diagrams reports whether Straps is on 'runtimepath',
+whether show_diagram is registered, and the prompt-layer status. It warns when
+ambiwidth=double or setcellwidths() makes a diagram glyph wider than one cell,
+which misaligns diagrams.
+
+==============================================================================
+14. REGISTRY ENTRIES                                *straps-diagrams-registry*
+                                                         *straps-diagrams-api*
+
+A registry entry is a named function, tool, hook or text that Straps looks up
+at run time and that you can redefine (|straps-registry|).
+
+                                              *straps_diagrams.show_diagram()*
+tool.show_diagram  (input, ctx) -> string
+    Normalize the input, draw through fn.diagrams_render, open the split.
+    Capability read.
+
+                                                          *fn.diagrams_render*
+fn.diagrams_render  (spec) -> { lines, spans, regions, notes } or nil, reason
+    Source: lua/straps_diagrams/render.lua. spans are { row, col_start,
+    col_end, group }; regions are { row, col_start, col_end, text, element,
+    ref? }. Rows and byte columns are 0-based with an exclusive end.
+    :StrapsEdit fn.diagrams_render replaces the renderer.
+
+                                             *fn.system_prompt_layer.diagrams*
+fn.system_prompt_layer.diagrams  (opts) -> string
+    Source: LAYER in lua/straps_diagrams/prompt.lua.
+
+                                                           *skill.diagramming*
+skill.diagramming  prose
+    Source: SKILL in lua/straps_diagrams/prompt.lua. Covers choosing a kind,
+    ids and labels, refs, and what the reply says beside a diagram.
 
  vim:tw=78:ts=8:ft=help:norl:
