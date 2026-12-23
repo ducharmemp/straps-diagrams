@@ -20,11 +20,10 @@ CONTENTS                                            *straps-diagrams-contents*
   7. Sequence layout ................... |straps-diagrams-sequence-layout|
   8. Keys and diagram windows ............... |straps-diagrams-keys|
   9. References and file access ............. |straps-diagrams-refs|
-  10. Contextual mode ....................... |straps-diagrams-contextual|
-  11. Configuration ......................... |straps-diagrams-config|
-  12. Highlight groups ...................... |straps-diagrams-highlights|
-  13. Status and health check ............... |straps-diagrams-health|
-  14. Registry entries ...................... |straps-diagrams-registry|
+  10. Configuration ......................... |straps-diagrams-config|
+  11. Highlight groups ...................... |straps-diagrams-highlights|
+  12. Status and health check ............... |straps-diagrams-health|
+  13. Registry entries ...................... |straps-diagrams-registry|
 
 ==============================================================================
 1. INTRODUCTION                                        *straps-diagrams-intro*
@@ -481,9 +480,7 @@ Moving the cursor over an element shows that path relative to the working
 directory or home directory, with symlinks unresolved.
 
 A file replaced between those checks and the load is loaded as it is at load
-time. A FIFO swapped in during that interval blocks Neovim. Straps states the
-same limit for itself in |straps-contextual-authorization|: target
-revalidation cannot eliminate filesystem races after a check.
+time. A FIFO swapped in during that interval blocks Neovim.
 
 What this means for an agent session:
 - A call without source tells the agent nothing about the filesystem: not
@@ -498,25 +495,14 @@ What this means for an agent session:
   buffer's name and diagnostic messages when it has diagnostics. Straps'
   read_file reads key files without any jump.
 - The extension declares the tool with capability = "read", which the ordinary
-  Straps gate allows without asking outside contextual mode.
+  Straps gate allows without asking.
 - A guard on read_file does not see or block an edge-list or lsp_calls read,
   so a guard that limits what the agent reads must also inspect source.path,
   source.bufnr and source.lsp_calls.path in show_diagram input
   (|straps-guards|).
 
 ==============================================================================
-10. CONTEXTUAL MODE                               *straps-diagrams-contextual*
-
-Straps contextual mode (|straps-contextual-authorization|) denies show_diagram
-before it draws. Straps also refuses to construct a contextual session while
-an extension prompt layer that Straps does not attest is registered, which
-includes fn.system_prompt_layer.diagrams. To use contextual mode, call
-setup({ prompt_layer = false }). That call removes the entry the extension
-registered at load. A layer you redefined yourself under that name stays and
-still blocks contextual sessions.
-
-==============================================================================
-11. CONFIGURATION           *straps-diagrams-config* *straps-diagrams-options*
+10. CONFIGURATION           *straps-diagrams-config* *straps-diagrams-options*
 
 Pass these keys to setup(). Integers must lie within their bounds.
 
@@ -549,12 +535,14 @@ max_route_steps    Default 1000000, bounds 10000 to 3000000. A* expansions
 highlight          Default true. Place highlight extmarks.
                                                 *straps-diagrams-prompt_layer*
 prompt_layer       Default true. Register the "# Diagrams" prompt section.
+                   `false` removes the section that the extension registered.
+                   A section you redefined under that name stays.
                                                        *straps-diagrams-split*
 split              Default "vertical", or "horizontal". Default split
                    direction.
 
 ==============================================================================
-12. HIGHLIGHT GROUPS                              *straps-diagrams-highlights*
+11. HIGHLIGHT GROUPS                              *straps-diagrams-highlights*
           *hl-StrapsDiagramBox* *hl-StrapsDiagramEdge* *hl-StrapsDiagramArrow*
                                                          *hl-StrapsDiagramRef*
 
@@ -570,7 +558,7 @@ nvim_set_hl call takes precedence:
 Each cell takes one group, in the order Ref, Arrow, Box, Edge.
 
 ==============================================================================
-13. STATUS AND HEALTH CHECK                           *straps-diagrams-health*
+12. STATUS AND HEALTH CHECK                           *straps-diagrams-health*
 
                                                     *straps_diagrams.status()*
 require("straps_diagrams").status().prompt_layer reports "registered",
@@ -583,7 +571,7 @@ ambiwidth=double or setcellwidths() makes a diagram glyph wider than one cell,
 which misaligns diagrams.
 
 ==============================================================================
-14. REGISTRY ENTRIES                                *straps-diagrams-registry*
+13. REGISTRY ENTRIES                                *straps-diagrams-registry*
                                                          *straps-diagrams-api*
 
 A registry entry is a named function, tool, hook or text that Straps looks up

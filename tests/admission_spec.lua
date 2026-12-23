@@ -1,38 +1,7 @@
 dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/helpers.lua")
 local registry = require("straps.registry")
-local targets = require("straps.contextual_targets")
 local diagrams = require("straps_diagrams")
 diagrams.register()
-
-local fields = { "outcome", "mode", "targets", "effects", "constraints", "reserved_decisions", "latitude", "unresolved_scope" }
-local adapters, assessed = {}, 0
-local config = {
-  enabled = true, disclosure = { approved = true },
-  limits = { max_bytes = 1048576, max_depth = 32, max_items = 10000 },
-  receipts = { identity = function() return "fixture" end, validate = function() return true end,
-    prepare_adoption = function() return { transcript = "local task" }, {} end,
-    adopt = function(_, validate) return validate() end },
-  discover = function() return { id = "standing", config_hash = "fixture", sources = {} } end,
-  run_human = function(buf, fn) fn({ bufnr = buf, cancelled = function() return false end }) end,
-  adopt = function(_, answer) answer(true) end,
-  consent_display = function(_, answer) answer(false) end,
-  resolve_targets = targets.resolve, validate_targets = targets.validate,
-  assessor_factory = function() return {
-    synthesize = function(snapshot)
-      local spec = { schema_version = 1, task_id = snapshot.task_id, instruction_revision = snapshot.epoch }
-      for _, field in ipairs(fields) do spec[field] = { value = {}, sources = { snapshot.adopted[1] } } end
-      spec.outcome.value, spec.mode.value = "local task", "implementation"
-      return spec, { unsupported_authority = false, untrusted_authority = false, omitted_constraint = false,
-        expanded_scope = false, lost_authorization = false, hidden_ambiguity = false }
-    end,
-    assess = function() assessed = assessed + 1; return { decision = "allow", reasons = {}, effects = {}, source_ids = {} } end,
-  } end,
-  install = {},
-}
-for _, name in ipairs({ "human", "loop", "questions", "children" }) do
-  local key = name
-  config.install[key] = function(adapter) adapters[key] = adapter end
-end
 
 local function diagram_state()
   local result = {}
@@ -113,46 +82,3 @@ for _, case in ipairs(cases) do
     assert.is_truthy(table.concat(found[1].lines, "\n"):find(case.text, 1, true))
   end)
 end
-
-it("denies the same diagrams at production contextual admission before it opens a diagram", function()
-  require("straps.contextual").setup(config)
-  adapters.human.create(1)
-  adapters.human.submit(1, "local task", function() end)
-  local original = diagrams.show_diagram
-  local calls = 0
-  diagrams.show_diagram = function(...) calls = calls + 1; return original(...) end
-  local before = diagram_state()
-  local uv = vim.uv or vim.loop
-  local reads = 0
-  local saved = {}
-  local function count(tbl, name)
-    local fn = tbl[name]
-    saved[#saved + 1] = { tbl, name, fn }
-    tbl[name] = function(first, ...)
-      local caller = debug.getinfo(2, "S").source
-      if first == path or caller:find("straps_diagrams", 1, true) then reads = reads + 1 end
-      return fn(first, ...)
-    end
-  end
-  for _, name in ipairs({ "fs_open", "fs_realpath", "fs_stat" }) do count(uv, name) end
-  for _, name in ipairs({ "nvim_list_bufs", "nvim_buf_get_name", "nvim_buf_get_lines" }) do count(vim.api, name) end
-  finally(function()
-    for _, s in ipairs(saved) do s[1][s[2]] = s[3] end
-    diagrams.show_diagram = original
-  end)
-  for _, case in ipairs(cases) do
-    local ctx = { bufnr = 1 }
-    adapters.loop.begin(ctx)
-    local allowed, reason, run = registry.gate_tool("show_diagram", case.input, ctx)
-    assert.is_false(allowed, case.name .. ": " .. tostring(reason))
-    assert.matches("contextual authorization denied", reason)
-    assert.is_nil(run)
-    local receipt = adapters.human.inspect(1)
-    assert.is_true(#receipt.assessment.uncertainty.unresolved > 0)
-    assert.is_false(receipt.execution_started)
-    assert.equals(0, calls)
-    assert.equals(0, reads)
-    assert.same(before, diagram_state())
-  end
-  assert.equals(0, assessed)
-end)

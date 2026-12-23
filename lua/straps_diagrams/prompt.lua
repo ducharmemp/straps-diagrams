@@ -13,7 +13,7 @@ For a call chain, pass source = { lsp_calls = { path, line, col, direction } } i
 flow: the language server supplies nodes, edges and refs, so no ref can be wrong.
 For a hierarchy where every node has one parent, call show_tree when it is registered.
 Keep the reply to the conclusion; the diagram carries the structure.
-See skill.diagramming for details. In Straps contextual mode, show_diagram is denied.]]
+See skill.diagramming for details.]]
 
 M.SKILL = [[Diagramming guidance for show_diagram, the long form of the "# Diagrams" prompt section.
 
