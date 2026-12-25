@@ -29,11 +29,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795882161,
-        "narHash": "sha256-efLhyczyBbGAWuL79Tcgn3Vjk9KAPWlpsljqW1DfQXU=",
+        "lastModified": 1798177836,
+        "narHash": "sha256-vC2A2yMMwQIN7am6oD7h/02RC0JZHME4qitcGsWYT8c=",
         "ref": "refs/heads/main",
-        "rev": "3a87b7555a0e670688e1a967b7d4c6dd2d7d2f30",
-        "revCount": 98,
+        "rev": "19aff53a2b00d717cd2e75e9700b573401f7eb6e",
+        "revCount": 129,
         "type": "git",
         "url": "https://github.com/ducharmemp/straps"
       },
